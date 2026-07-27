@@ -44,6 +44,11 @@ type PlannedItem = {
   unit: string;
   deadline: string;
 };
+type ProgressPoint = {
+  label: string;
+  amount: number;
+  cumulative: number;
+};
 type SharedState = {
   profiles: Record<ChildId, Profile>;
   missions: Record<ChildId, Mission[]>;
@@ -109,17 +114,6 @@ function dailyAmount(total: number, done: number, deadline: string) {
   return Math.max(0, Math.ceil((total - done) / daysUntil(deadline)));
 }
 
-function planBars(total: number, done: number, deadline: string) {
-  const remaining = Math.max(0, total - done);
-  const days = daysUntil(deadline);
-  const perDay = dailyAmount(total, done, deadline);
-  const workingDays = perDay > 0 ? Math.ceil(remaining / perDay) : 1;
-
-  return Array.from({ length: Math.min(days, workingDays, 14) }, (_, index) =>
-    Math.min(perDay, Math.max(0, remaining - perDay * index))
-  );
-}
-
 function todayEntryKey(id: string) {
   return `${isoToday()}::${id}`;
 }
@@ -143,6 +137,50 @@ function missionCompletionId(mission: Mission) {
 
 function storedEntryId(key: string) {
   return key.includes("::") ? key.slice(key.indexOf("::") + 2) : key;
+}
+
+function progressHistory(
+  item: PlannedItem,
+  amounts: Record<string, number>,
+): { points: ProgressPoint[]; recent: ProgressPoint[] } {
+  const records = Object.entries(amounts)
+    .filter(([key]) => key.includes("::") && storedEntryId(key) === item.id)
+    .map(([key, amount]) => ({
+      date: key.slice(0, key.indexOf("::")),
+      amount,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const trackedTotal = records.reduce((sum, record) => sum + record.amount, 0);
+  const baseline = Math.max(0, item.done - trackedTotal);
+
+  if (!records.length) {
+    return {
+      points: [
+        { label: "スタート", amount: 0, cumulative: 0 },
+        { label: "これまで", amount: item.done, cumulative: item.done },
+      ],
+      recent: [],
+    };
+  }
+
+  let cumulative = baseline;
+  const recordedPoints = records.map((record) => {
+    cumulative = Math.min(item.total, cumulative + record.amount);
+    return {
+      label: new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric" })
+        .format(new Date(`${record.date}T00:00:00`)),
+      amount: record.amount,
+      cumulative,
+    };
+  });
+
+  return {
+    points: [
+      { label: baseline > 0 ? "記録前" : "スタート", amount: baseline, cumulative: baseline },
+      ...recordedPoints,
+    ],
+    recent: recordedPoints.slice(-4).reverse(),
+  };
 }
 
 function dateLabel(date: string) {
@@ -789,9 +827,16 @@ export default function Home() {
             const days = daysUntil(item.deadline);
             const daily = dailyAmount(item.total, item.done, item.deadline);
             const percent = Math.min(100, Math.round((item.done / Math.max(1, item.total)) * 100));
-            const bars = planBars(item.total, item.done, item.deadline);
-            const largestBar = Math.max(1, ...bars);
-            const workingDays = daily > 0 ? Math.ceil(remaining / daily) : 1;
+            const history = progressHistory(item, todayAmountsForChild);
+            const chartPoints = history.points.map((point, index) => ({
+              ...point,
+              x: 6 + (index / Math.max(1, history.points.length - 1)) * 88,
+              y: 50 - Math.min(1, point.cumulative / Math.max(1, item.total)) * 40,
+            }));
+            const linePoints = chartPoints.map((point) => `${point.x},${point.y}`).join(" ");
+            const firstPoint = chartPoints[0];
+            const currentPoint = chartPoints[chartPoints.length - 1];
+            const areaPath = `M ${firstPoint.x} 50 L ${linePoints.replaceAll(" ", " L ")} L ${currentPoint.x} 50 Z`;
             const source = item.kind === "homework"
               ? childHomework.find((entry) => entry.id === item.id)
               : childMissions.find((entry) => entry.id === item.id);
@@ -818,21 +863,44 @@ export default function Home() {
                   <strong>1日 {daily}{item.unit}</strong>
                 </div>
 
-                <div className="plan-chart" aria-label={`${item.title}の1日ごとの計画グラフ`}>
-                  {bars.map((amount, index) => (
-                    <div className={`plan-bar ${index === 0 ? "today" : ""}`} key={`${item.id}-${index}`}>
-                      <b>{amount}</b>
-                      <span style={{ height: `${Math.max(8, Math.round((amount / largestBar) * 100))}%` }} />
-                      <small>{index === 0 ? "今日" : `${index + 1}日目`}</small>
-                    </div>
-                  ))}
-                  {workingDays > bars.length && <div className="plan-more"><b>…</b><small>{workingDays}日目<br />完了</small></div>}
+                <div className="journey-score">
+                  <div>
+                    <small>ここまで進んだ！</small>
+                    <strong>{item.done}<span> / {item.total}{item.unit}</span></strong>
+                  </div>
+                  <p>のこり <b>{remaining}{item.unit}</b></p>
+                  <span className="journey-percent"><b>{percent}</b><small>%</small></span>
                 </div>
 
-                <div className="plan-progress">
-                  <div><i style={{ width: `${percent}%` }} /></div>
-                  <span>{item.done} / {item.total}{item.unit}</span>
-                  <b>{percent}%</b>
+                <div className="journey-chart" aria-label={`${item.title}のこれまでの進みぐあい`}>
+                  <div className="journey-legend"><span><i />じぶんの実績</span><b>ゴール {item.total}{item.unit}</b></div>
+                  <div className="journey-canvas">
+                    <svg viewBox="0 0 100 58" preserveAspectRatio="none" role="img">
+                      <title>{item.title}は、これまでに{item.done}{item.unit}進みました</title>
+                      <line className="goal-guide" x1="3" y1="10" x2="97" y2="10" vectorEffect="non-scaling-stroke" />
+                      <path className="journey-area" d={areaPath} />
+                      <polyline className="journey-line" points={linePoints} vectorEffect="non-scaling-stroke" />
+                      {chartPoints.map((point, index) => (
+                        <circle
+                          className={index === chartPoints.length - 1 ? "current-dot" : "history-dot"}
+                          cx={point.x}
+                          cy={point.y}
+                          r={index === chartPoints.length - 1 ? 2.2 : 1.25}
+                          vectorEffect="non-scaling-stroke"
+                          key={`${item.id}-point-${index}`}
+                        />
+                      ))}
+                    </svg>
+                    <span className="journey-star" style={{ left: `${currentPoint.x}%`, top: `${(currentPoint.y / 58) * 100}%` }}>⭐</span>
+                  </div>
+                  <div className="journey-axis"><span>{history.points[0].label}</span><strong>いま</strong></div>
+                  <div className="recent-records">
+                    {history.recent.length ? history.recent.map((point, index) => (
+                      <span key={`${item.id}-recent-${index}`}><small>{point.label}</small><b>＋{point.amount}{item.unit}</b></span>
+                    )) : (
+                      <p>次の「できた！」から、ここに毎日の頑張りが増えていくよ。</p>
+                    )}
+                  </div>
                 </div>
               </article>
             );
