@@ -13,6 +13,10 @@ type Mission = {
   minutes: number;
   xp: number;
   icon: string;
+  total?: number;
+  done?: number;
+  unit?: string;
+  deadline?: string;
 };
 type Homework = {
   id: string;
@@ -25,6 +29,16 @@ type Homework = {
 type Goal = {
   title: string;
   reason: string;
+  total: number;
+  done: number;
+  unit: string;
+  deadline: string;
+};
+type PlannedItem = {
+  id: string;
+  title: string;
+  icon: string;
+  kind: "homework" | "mission";
   total: number;
   done: number;
   unit: string;
@@ -95,6 +109,42 @@ function dailyAmount(total: number, done: number, deadline: string) {
   return Math.max(0, Math.ceil((total - done) / daysUntil(deadline)));
 }
 
+function planBars(total: number, done: number, deadline: string) {
+  const remaining = Math.max(0, total - done);
+  const days = daysUntil(deadline);
+  const perDay = dailyAmount(total, done, deadline);
+  const workingDays = perDay > 0 ? Math.ceil(remaining / perDay) : 1;
+
+  return Array.from({ length: Math.min(days, workingDays, 14) }, (_, index) =>
+    Math.min(perDay, Math.max(0, remaining - perDay * index))
+  );
+}
+
+function todayEntryKey(id: string) {
+  return `${isoToday()}::${id}`;
+}
+
+function normalizeTodayAmounts(value: Record<ChildId, Record<string, number>>) {
+  const normalizeChild = (entries: Record<string, number> = {}) =>
+    Object.fromEntries(Object.entries(entries).map(([key, amount]) => [
+      key.includes("::") ? key : todayEntryKey(key),
+      amount,
+    ]));
+
+  return {
+    child1: normalizeChild(value?.child1),
+    child2: normalizeChild(value?.child2),
+  };
+}
+
+function missionCompletionId(mission: Mission) {
+  return mission.total && mission.deadline ? todayEntryKey(mission.id) : mission.id;
+}
+
+function storedEntryId(key: string) {
+  return key.includes("::") ? key.slice(key.indexOf("::") + 2) : key;
+}
+
 function dateLabel(date: string) {
   if (!date) return "日付なし";
   return new Intl.DateTimeFormat("ja-JP", { month: "long", day: "numeric" }).format(new Date(`${date}T00:00:00`));
@@ -143,7 +193,7 @@ export default function Home() {
         if (data.homework) setHomework(data.homework);
         if (data.goals) setGoals(data.goals);
         if (data.completed) setCompleted(data.completed);
-        if (data.todayAmounts) setTodayAmounts(data.todayAmounts);
+        if (data.todayAmounts) setTodayAmounts(normalizeTodayAmounts(data.todayAmounts));
         if (data.visitDates) setVisitDates(data.visitDates);
         if (data.claimed) setClaimed(data.claimed);
       } catch {
@@ -183,19 +233,45 @@ export default function Home() {
   const childHomework = homework[child] || [];
   const goal = goals[child];
   const doneIds = completed[child] || [];
-  const completedMissionXp = childMissions
-    .filter((mission) => doneIds.includes(mission.id))
-    .reduce((sum, mission) => sum + mission.xp, 0);
-  const homeworkXp = Object.keys(todayAmounts[child] || {}).length * 40;
+  const todayAmountsForChild = todayAmounts[child] || {};
+  const homeworkIds = new Set(childHomework.map((item) => item.id));
+  const plannedItems: PlannedItem[] = [
+    ...childHomework.map((item) => ({ ...item, icon: "📘", kind: "homework" as const })),
+    ...childMissions
+      .filter((mission) => Boolean(mission.total && mission.deadline))
+      .map((mission) => ({
+        id: mission.id,
+        title: mission.title,
+        icon: mission.icon,
+        kind: "mission" as const,
+        total: mission.total || 1,
+        done: mission.done || 0,
+        unit: mission.unit || "回",
+        deadline: mission.deadline || isoToday(),
+      })),
+  ];
+  const completedMissionXp = childMissions.reduce((sum, mission) => {
+    if (mission.total && mission.deadline) {
+      const clearCount = doneIds.filter((id) => id === mission.id || storedEntryId(id) === mission.id).length;
+      return sum + clearCount * mission.xp;
+    }
+    return sum + (doneIds.includes(mission.id) ? mission.xp : 0);
+  }, 0);
+  const homeworkXp = Object.keys(todayAmountsForChild)
+    .filter((key) => homeworkIds.has(storedEntryId(key)))
+    .length * 40;
   const xp = completedMissionXp + homeworkXp + goal.done * 5;
   const level = Math.floor(xp / 120) + 1;
   const levelXp = xp % 120;
   const taskCount = childMissions.length + childHomework.length;
-  const completedCount = childMissions.filter((mission) => doneIds.includes(mission.id)).length
-    + Object.keys(todayAmounts[child] || {}).length;
+  const completedCount = childMissions
+    .filter((mission) => doneIds.includes(missionCompletionId(mission))).length
+    + Object.keys(todayAmountsForChild)
+      .filter((key) => key.startsWith(`${isoToday()}::`) && homeworkIds.has(storedEntryId(key))).length;
   const todayPercent = taskCount ? Math.round((completedCount / taskCount) * 100) : 100;
-  const goalPercent = Math.min(100, Math.round((goal.done / Math.max(1, goal.total)) * 100));
-  const goalDaily = dailyAmount(goal.total, goal.done, goal.deadline);
+  const plannedTotal = plannedItems.reduce((sum, item) => sum + item.total, 0);
+  const plannedDone = plannedItems.reduce((sum, item) => sum + item.done, 0);
+  const planPercent = Math.min(100, Math.round((plannedDone / Math.max(1, plannedTotal)) * 100));
   const homeworkLeft = useMemo(
     () => childHomework.reduce((sum, item) => sum + Math.max(0, item.total - item.done), 0),
     [childHomework],
@@ -214,7 +290,7 @@ export default function Home() {
   const unlockedBadges = [
     { icon: "🌟", name: "はじめの一歩", unlocked: completedCount >= 1 },
     { icon: "🔥", name: "3つクリア", unlocked: completedCount >= 3 },
-    { icon: "🏆", name: "ゴール半分", unlocked: goalPercent >= 50 },
+    { icon: "🏆", name: "計画の半分", unlocked: planPercent >= 50 },
   ];
   const sharedState = useMemo<SharedState>(() => ({
     profiles,
@@ -248,7 +324,7 @@ export default function Home() {
           setHomework(data.homework);
           setGoals(data.goals);
           setCompleted(data.completed);
-          setTodayAmounts(data.todayAmounts);
+          setTodayAmounts(normalizeTodayAmounts(data.todayAmounts));
           setVisitDates(data.visitDates);
           setClaimed(data.claimed);
           setFamilyReady(true);
@@ -289,21 +365,44 @@ export default function Home() {
   }, [ready, familyCode, familyReady, sharedState]);
 
   function toggleMission(mission: Mission) {
-    const wasDone = doneIds.includes(mission.id);
+    const completionId = missionCompletionId(mission);
+    const wasDone = doneIds.includes(completionId);
     setCompleted((current) => {
       const list = current[child] || [];
       return {
         ...current,
-        [child]: wasDone ? list.filter((id) => id !== mission.id) : [...list, mission.id],
+        [child]: wasDone ? list.filter((id) => id !== completionId) : [...list, completionId],
       };
     });
+
+    if (mission.total && mission.deadline) {
+      const amountKey = todayEntryKey(mission.id);
+      const previous = todayAmounts[child]?.[amountKey] || 0;
+      const amount = dailyAmount(mission.total, mission.done || 0, mission.deadline);
+      setMissions((current) => ({
+        ...current,
+        [child]: current[child].map((entry) =>
+          entry.id === mission.id
+            ? { ...entry, done: wasDone ? Math.max(0, (entry.done || 0) - previous) : Math.min(entry.total || 0, (entry.done || 0) + amount) }
+            : entry
+        ),
+      }));
+      setTodayAmounts((current) => {
+        const next = { ...current[child] };
+        if (wasDone) delete next[amountKey];
+        else next[amountKey] = amount;
+        return { ...current, [child]: next };
+      });
+    }
+
     if (!wasDone) {
       setCelebration({ title: "ミッションクリア！", message: `＋${mission.xp} XP ゲット！` });
     }
   }
 
   function toggleHomework(item: Homework) {
-    const previous = todayAmounts[child]?.[item.id] || 0;
+    const amountKey = todayEntryKey(item.id);
+    const previous = todayAmounts[child]?.[amountKey] || 0;
     if (previous) {
       setHomework((current) => ({
         ...current,
@@ -313,7 +412,7 @@ export default function Home() {
       }));
       setTodayAmounts((current) => {
         const next = { ...current[child] };
-        delete next[item.id];
+        delete next[amountKey];
         return { ...current, [child]: next };
       });
       return;
@@ -325,7 +424,7 @@ export default function Home() {
         entry.id === item.id ? { ...entry, done: Math.min(entry.total, entry.done + amount) } : entry
       ),
     }));
-    setTodayAmounts((current) => ({ ...current, [child]: { ...current[child], [item.id]: amount } }));
+    setTodayAmounts((current) => ({ ...current, [child]: { ...current[child], [amountKey]: amount } }));
     setCelebration({ title: "宿題クエスト完了！", message: "きょうの分をクリアして ＋40 XP！" });
   }
 
@@ -342,6 +441,9 @@ export default function Home() {
   function saveMission(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const totalInput = Math.max(0, Number(form.get("total")) || 0);
+    const deadlineInput = String(form.get("deadline") || "");
+    const hasPlan = totalInput > 0 && Boolean(deadlineInput);
     const next: Mission = {
       id: editingMission?.id || makeId("mission"),
       title: String(form.get("title") || "新しいミッション"),
@@ -350,6 +452,12 @@ export default function Home() {
       minutes: Math.max(1, Number(form.get("minutes")) || 10),
       xp: Math.max(5, Number(form.get("xp")) || 20),
       icon: String(form.get("icon") || "🚀"),
+      ...(hasPlan ? {
+        total: totalInput,
+        done: Math.min(totalInput, Math.max(0, Number(form.get("done")) || 0)),
+        unit: String(form.get("unit") || "回"),
+        deadline: deadlineInput,
+      } : {}),
     };
     setMissions((current) => ({
       ...current,
@@ -369,7 +477,13 @@ export default function Home() {
     }));
     setCompleted((current) => ({
       ...current,
-      [child]: (current[child] || []).filter((id) => id !== editingMission.id),
+      [child]: (current[child] || []).filter((id) => id !== editingMission.id && storedEntryId(id) !== editingMission.id),
+    }));
+    setTodayAmounts((current) => ({
+      ...current,
+      [child]: Object.fromEntries(
+        Object.entries(current[child] || {}).filter(([key]) => storedEntryId(key) !== editingMission.id)
+      ),
     }));
     setEditingMission(null);
     setModal(null);
@@ -402,6 +516,12 @@ export default function Home() {
     setHomework((current) => ({
       ...current,
       [child]: current[child].filter((item) => item.id !== editingHomework.id),
+    }));
+    setTodayAmounts((current) => ({
+      ...current,
+      [child]: Object.fromEntries(
+        Object.entries(current[child] || {}).filter(([key]) => storedEntryId(key) !== editingHomework.id)
+      ),
     }));
     setEditingHomework(null);
     setModal(null);
@@ -528,7 +648,7 @@ export default function Home() {
         </a>
         <nav aria-label="メインメニュー">
           <a href="#missions">ミッション</a>
-          <a href="#goal">ゴールマップ</a>
+          <a href="#plan">逆算プラン</a>
           <a href="#collection">コレクション</a>
         </nav>
         <div className="header-stats">
@@ -591,7 +711,7 @@ export default function Home() {
 
         <div className="mission-grid">
           {childHomework.map((item) => {
-            const amount = todayAmounts[child]?.[item.id] || 0;
+            const amount = todayAmounts[child]?.[todayEntryKey(item.id)] || 0;
             const suggested = dailyAmount(item.total, item.done, item.deadline);
             const done = Boolean(amount);
             return (
@@ -616,7 +736,9 @@ export default function Home() {
           })}
 
           {childMissions.map((mission) => {
-            const done = doneIds.includes(mission.id);
+            const done = doneIds.includes(missionCompletionId(mission));
+            const planned = Boolean(mission.total && mission.deadline);
+            const suggested = planned ? dailyAmount(mission.total || 0, mission.done || 0, mission.deadline || isoToday()) : 0;
             return (
               <article className={`mission-card ${mission.category} ${done ? "complete" : ""}`} key={mission.id}>
                 <div className="mission-top">
@@ -626,7 +748,14 @@ export default function Home() {
                 </div>
                 <h3>{mission.title}</h3>
                 <p>{mission.note}</p>
-                <div className="mission-meta"><span>⏱ {mission.minutes}分</span><span>難易度 ★★☆</span></div>
+                {planned ? (
+                  <div className="mini-route">
+                    <span>1日 <b>{suggested}</b>{mission.unit || "回"}</span>
+                    <span>残り {Math.max(0, (mission.total || 0) - (mission.done || 0))}{mission.unit || "回"}</span>
+                  </div>
+                ) : (
+                  <div className="mission-meta"><span>⏱ {mission.minutes}分</span><span>難易度 ★★☆</span></div>
+                )}
                 <div className="mission-footer">
                   <span className="xp-reward">⚡ {mission.xp} XP</span>
                   <button className="clear-button" onClick={() => toggleMission(mission)}>{done ? "クリア！ ✓" : "できた！"}</button>
@@ -641,25 +770,80 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="goal-map" id="goal">
-        <div className="map-copy">
-          <span className="section-kicker light">GOAL MAP</span>
-          <h2>ゴールから逆算すると、<br />今日の一歩が見えてくる。</h2>
-          <div className="goal-title-row">
-            <div><small>🏆 この夏のゴール</small><strong>{goal.title}</strong><p>「{goal.reason}」</p></div>
-            <button onClick={() => setModal("goal")}>✎ 編集</button>
+      <section className="planning-board" id="plan">
+        <div className="plan-heading">
+          <div>
+            <span className="section-kicker light">REVERSE PLAN</span>
+            <h2>締切から逆算した冒険ルート</h2>
+            <p>宿題もミッションも、残りを日数で割れば「きょうやる量」がわかるよ。</p>
+          </div>
+          <div className="formula-example" aria-label="100ページを10日で進める例">
+            <small>たとえば</small>
+            <b>100ページ</b><i>÷</i><b>10日</b><i>=</i><strong>1日10ページ</strong>
           </div>
         </div>
-        <div className="route-map">
-          <div className="route-line"><i style={{ width: `${goalPercent}%` }} /></div>
-          <div className="route-point start"><span>🚩</span><small>スタート</small><strong>{goal.done} {goal.unit}</strong></div>
-          <div className="route-point today"><span>⭐</span><small>きょう</small><strong>{goalDaily} {goal.unit}</strong></div>
-          <div className="route-point finish"><span>🏆</span><small>{dateLabel(goal.deadline)}</small><strong>ゴール！</strong></div>
-          <div className="goal-counter">
-            <button onClick={() => updateGoal(-1)} aria-label="進みぐあいを1減らす">−</button>
-            <span><b>{goal.done}</b> / {goal.total}</span>
-            <button onClick={() => updateGoal(1)} aria-label="進みぐあいを1増やす">＋</button>
-          </div>
+
+        <div className="plan-list">
+          {plannedItems.length ? plannedItems.map((item) => {
+            const remaining = Math.max(0, item.total - item.done);
+            const days = daysUntil(item.deadline);
+            const daily = dailyAmount(item.total, item.done, item.deadline);
+            const percent = Math.min(100, Math.round((item.done / Math.max(1, item.total)) * 100));
+            const bars = planBars(item.total, item.done, item.deadline);
+            const largestBar = Math.max(1, ...bars);
+            const workingDays = daily > 0 ? Math.ceil(remaining / daily) : 1;
+            const source = item.kind === "homework"
+              ? childHomework.find((entry) => entry.id === item.id)
+              : childMissions.find((entry) => entry.id === item.id);
+
+            return (
+              <article className="plan-row" key={`${item.kind}-${item.id}`}>
+                <div className="plan-summary">
+                  <span className="plan-icon">{item.icon}</span>
+                  <div>
+                    <small>{item.kind === "homework" ? "宿題クエスト" : "ミッション"}</small>
+                    <h3>{item.title}</h3>
+                  </div>
+                  <button onClick={() => {
+                    if (item.kind === "homework") openHomework(source as Homework);
+                    else openMission(source as Mission);
+                  }}>✎ 編集</button>
+                </div>
+
+                <div className="plan-equation">
+                  <span>残り <b>{remaining}{item.unit}</b></span>
+                  <i>÷</i>
+                  <span>あと <b>{days}日</b></span>
+                  <i>=</i>
+                  <strong>1日 {daily}{item.unit}</strong>
+                </div>
+
+                <div className="plan-chart" aria-label={`${item.title}の1日ごとの計画グラフ`}>
+                  {bars.map((amount, index) => (
+                    <div className={`plan-bar ${index === 0 ? "today" : ""}`} key={`${item.id}-${index}`}>
+                      <b>{amount}</b>
+                      <span style={{ height: `${Math.max(8, Math.round((amount / largestBar) * 100))}%` }} />
+                      <small>{index === 0 ? "今日" : `${index + 1}日目`}</small>
+                    </div>
+                  ))}
+                  {workingDays > bars.length && <div className="plan-more"><b>…</b><small>{workingDays}日目<br />完了</small></div>}
+                </div>
+
+                <div className="plan-progress">
+                  <div><i style={{ width: `${percent}%` }} /></div>
+                  <span>{item.done} / {item.total}{item.unit}</span>
+                  <b>{percent}%</b>
+                </div>
+              </article>
+            );
+          }) : (
+            <div className="plan-empty">
+              <span>🗺️</span>
+              <h3>逆算するクエストを入れてみよう！</h3>
+              <p>宿題、または締切つきミッションを追加すると、ここにグラフが現れます。</p>
+              <button onClick={() => openHomework()}>＋ 宿題を入れる</button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -730,6 +914,16 @@ export default function Home() {
                   <label>アイコン<select name="icon" defaultValue={editingMission?.icon || "🚀"}>{missionIcons.map((icon) => <option key={icon}>{icon}</option>)}</select></label>
                   <label>じかん（分）<input name="minutes" type="number" min="1" defaultValue={editingMission?.minutes || 10} required /></label>
                   <label>経験値 XP<input name="xp" type="number" min="5" step="5" defaultValue={editingMission?.xp || 20} required /></label>
+                  <div className="plan-form">
+                    <div>
+                      <strong>📅 締切から逆算する（任意）</strong>
+                      <p>全体量と締切を入れると、1日分を自動計算してグラフにします。</p>
+                    </div>
+                    <label>全部で<input name="total" type="number" min="1" defaultValue={editingMission?.total || ""} placeholder="例：100" /></label>
+                    <label>今できた数<input name="done" type="number" min="0" defaultValue={editingMission?.done || 0} /></label>
+                    <label>数え方<input name="unit" defaultValue={editingMission?.unit || "回"} placeholder="ページ、回、冊など" /></label>
+                    <label>締切<input name="deadline" type="date" defaultValue={editingMission?.deadline || ""} /></label>
+                  </div>
                 </div>
                 <div className="modal-actions">
                   {editingMission && <button type="button" className="danger-button" onClick={removeMission}>このミッションを消す</button>}
