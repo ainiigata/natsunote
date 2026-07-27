@@ -23,21 +23,23 @@ async function render() {
   );
 }
 
-test("server-renders the natsunote planner", async () => {
+test("server-renders the Natsu Quest adventure planner", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>なつノート/);
-  assert.match(html, /この夏のゴール/);
-  assert.match(html, /ぎゃく算プラン/);
-  assert.match(html, /宿題を追加して、1日分を自動計算/);
-  assert.match(html, /名前を編集/);
+  assert.match(html, /<title>なつクエ/);
+  assert.match(html, /NATSU QUEST/);
+  assert.match(html, /きょうのミッション/);
+  assert.match(html, /ゴールから逆算すると/);
+  assert.match(html, /ミッションをつくる/);
+  assert.match(html, /宿題を入れる/);
+  assert.match(html, /宝箱/);
   assert.doesNotMatch(html, /codex-preview/);
 });
 
-test("includes editable profiles, homework, and reverse planning", async () => {
+test("includes editable missions, profiles, homework, and reverse planning", async () => {
   const [page, layout] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
@@ -45,11 +47,15 @@ test("includes editable profiles, homework, and reverse planning", async () => {
 
   assert.match(page, /function dailyAmount/);
   assert.match(page, /function saveNames/);
-  assert.match(page, /function addHomework/);
+  assert.match(page, /function saveMission/);
+  assert.match(page, /function removeMission/);
+  assert.match(page, /function saveHomework/);
   assert.match(page, /function saveGoal/);
   assert.match(page, /localStorage\.setItem/);
   assert.match(page, /type="date"/);
-  assert.match(page, /ゴールから逆算して/);
-  assert.match(layout, /title: "なつノート/);
+  assert.match(page, /ゴールから逆算すると/);
+  assert.match(page, /treasure-reward\.png/);
+  assert.match(layout, /title: "なつクエ/);
+  assert.match(layout, /openGraph/);
   assert.doesNotMatch(layout, /Starter Project|codex-preview/);
 });

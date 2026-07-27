@@ -9,11 +9,17 @@ const rounded = M_PLUS_Rounded_1c({
 });
 
 export const metadata: Metadata = {
-  title: "なつノート｜遊びも学びも、夏休みをもっと楽しく",
-  description: "小学生の夏休みを、子ども自身が楽しく計画・記録できるファミリーアプリです。",
+  metadataBase: new URL("https://natsunote-yamada-2026.ainiigata2.chatgpt.site"),
+  title: "なつクエ｜夏休みが冒険になる",
+  description: "ゴールから逆算して、遊びも学びも楽しく進む。子どもが自分から開きたくなる夏休み冒険アプリです。",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
+  },
+  openGraph: {
+    title: "なつクエ｜夏休みが冒険になる",
+    description: "きょうの一歩が、夏の大ぼうけんになる。",
+    images: ["/og.png"],
   },
 };
 
