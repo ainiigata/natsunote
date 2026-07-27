@@ -1,0 +1,33 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /families/{familyId} {
+      function validFamilyId() {
+        return familyId.matches('^[A-HJ-NP-Z2-9]{32}$');
+      }
+
+      function validPayload() {
+        return request.resource.data.keys().hasOnly([
+          'ciphertext',
+          'iv',
+          'schemaVersion',
+          'updatedAt'
+        ])
+        && request.resource.data.ciphertext is string
+        && request.resource.data.ciphertext.size() < 200000
+        && request.resource.data.iv is string
+        && request.resource.data.iv.size() < 128
+        && request.resource.data.schemaVersion == 1;
+      }
+
+      allow get: if validFamilyId();
+      allow create, update: if validFamilyId() && validPayload();
+      allow list, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

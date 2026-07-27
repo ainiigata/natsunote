@@ -37,6 +37,9 @@ yarn-error.log*
 # typescript
 next-env.d.ts
 /dist/
+/.firebase/
+/firebase-dist/
+firebase-debug.log
 /.wrangler/
 /outputs/
 /work/

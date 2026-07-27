@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type ChildId = "child1" | "child2";
 type Category = "まなび" | "あそび" | "おてつだい";
@@ -30,7 +30,17 @@ type Goal = {
   unit: string;
   deadline: string;
 };
-type Modal = "names" | "mission" | "homework" | "goal" | null;
+type SharedState = {
+  profiles: Record<ChildId, Profile>;
+  missions: Record<ChildId, Mission[]>;
+  homework: Record<ChildId, Homework[]>;
+  goals: Record<ChildId, Goal>;
+  completed: Record<ChildId, string[]>;
+  todayAmounts: Record<ChildId, Record<string, number>>;
+  visitDates: Record<ChildId, string[]>;
+  claimed: Record<ChildId, string[]>;
+};
+type Modal = "names" | "mission" | "homework" | "goal" | "family" | null;
 
 const profilesAtStart: Record<ChildId, Profile> = {
   child1: { name: "そら", grade: "4年生", color: "#5b5ce2" },
@@ -66,6 +76,7 @@ const goalsAtStart: Record<ChildId, Goal> = {
 };
 
 const storageKey = "natsu-quest-v1";
+const familyCodeKey = "natsu-quest-family-code";
 const missionIcons = ["🚀", "🔍", "🎨", "📚", "⚽", "🌱", "🧪", "🎵", "🧹", "🍳"];
 
 function isoToday() {
@@ -93,6 +104,14 @@ function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function normalizeFamilyCode(code: string) {
+  return code.toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, "");
+}
+
+function formatFamilyCode(code: string) {
+  return normalizeFamilyCode(code).replace(/(.{4})(?=.)/g, "$1-");
+}
+
 export default function Home() {
   const [child, setChild] = useState<ChildId>("child1");
   const [profiles, setProfiles] = useState(profilesAtStart);
@@ -108,6 +127,11 @@ export default function Home() {
   const [editingMission, setEditingMission] = useState<Mission | null>(null);
   const [editingHomework, setEditingHomework] = useState<Homework | null>(null);
   const [celebration, setCelebration] = useState<{ title: string; message: string } | null>(null);
+  const [familyCode, setFamilyCode] = useState("");
+  const [familyReady, setFamilyReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<"local" | "loading" | "synced" | "saving" | "error">("local");
+  const [familyError, setFamilyError] = useState("");
+  const lastRemoteState = useRef("");
 
   useEffect(() => {
     const saved = localStorage.getItem(storageKey);
@@ -126,6 +150,8 @@ export default function Home() {
         // 壊れた保存データは使わず、安全な初期データで始めます。
       }
     }
+    const savedFamilyCode = localStorage.getItem(familyCodeKey);
+    if (savedFamilyCode) setFamilyCode(normalizeFamilyCode(savedFamilyCode));
     setReady(true);
   }, []);
 
@@ -190,6 +216,77 @@ export default function Home() {
     { icon: "🔥", name: "3つクリア", unlocked: completedCount >= 3 },
     { icon: "🏆", name: "ゴール半分", unlocked: goalPercent >= 50 },
   ];
+  const sharedState = useMemo<SharedState>(() => ({
+    profiles,
+    missions,
+    homework,
+    goals,
+    completed,
+    todayAmounts,
+    visitDates,
+    claimed,
+  }), [profiles, missions, homework, goals, completed, todayAmounts, visitDates, claimed]);
+
+  useEffect(() => {
+    if (!ready || !familyCode) {
+      setFamilyReady(false);
+      setSyncStatus("local");
+      return;
+    }
+
+    setSyncStatus("loading");
+    let active = true;
+    let unsubscribe = () => {};
+    import("./firebase-family").then(({ subscribeFamily }) => {
+      if (!active) return;
+      unsubscribe = subscribeFamily<SharedState>(
+        familyCode,
+        (data) => {
+          lastRemoteState.current = JSON.stringify(data);
+          setProfiles(data.profiles);
+          setMissions(data.missions);
+          setHomework(data.homework);
+          setGoals(data.goals);
+          setCompleted(data.completed);
+          setTodayAmounts(data.todayAmounts);
+          setVisitDates(data.visitDates);
+          setClaimed(data.claimed);
+          setFamilyReady(true);
+          setFamilyError("");
+          setSyncStatus("synced");
+        },
+        (message) => {
+          setFamilyError(message);
+          setSyncStatus("error");
+        },
+      );
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [ready, familyCode]);
+
+  useEffect(() => {
+    if (!ready || !familyCode || !familyReady) return;
+    const serialized = JSON.stringify(sharedState);
+    if (serialized === lastRemoteState.current) return;
+
+    setSyncStatus("saving");
+    const timer = window.setTimeout(async () => {
+      try {
+        const { saveFamily } = await import("./firebase-family");
+        await saveFamily(familyCode, sharedState);
+        lastRemoteState.current = serialized;
+        setFamilyError("");
+        setSyncStatus("synced");
+      } catch {
+        setFamilyError("保存できませんでした。通信状態を確認してください。");
+        setSyncStatus("error");
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [ready, familyCode, familyReady, sharedState]);
 
   function toggleMission(mission: Mission) {
     const wasDone = doneIds.includes(mission.id);
@@ -354,6 +451,68 @@ export default function Home() {
     setCelebration({ title: "宝箱オープン！", message: "きょうの冒険、ぜんぶクリア！ キラキラバッジをゲット！" });
   }
 
+  async function makeFamily() {
+    setFamilyError("");
+    setSyncStatus("saving");
+    try {
+      const { createFamily } = await import("./firebase-family");
+      const code = await createFamily(sharedState);
+      lastRemoteState.current = JSON.stringify(sharedState);
+      localStorage.setItem(familyCodeKey, code);
+      setFamilyCode(code);
+      setFamilyReady(true);
+      setSyncStatus("synced");
+    } catch {
+      setFamilyError("家族スペースを作れませんでした。通信状態を確認してください。");
+      setSyncStatus("error");
+    }
+  }
+
+  async function joinFamily(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const code = normalizeFamilyCode(String(form.get("familyCode") || ""));
+    setFamilyError("");
+    setSyncStatus("loading");
+    try {
+      const { loadFamily } = await import("./firebase-family");
+      const data = await loadFamily<SharedState>(code);
+      lastRemoteState.current = JSON.stringify(data);
+      setProfiles(data.profiles);
+      setMissions(data.missions);
+      setHomework(data.homework);
+      setGoals(data.goals);
+      setCompleted(data.completed);
+      setTodayAmounts(data.todayAmounts);
+      setVisitDates(data.visitDates);
+      setClaimed(data.claimed);
+      localStorage.setItem(familyCodeKey, code);
+      setFamilyCode(code);
+      setFamilyReady(true);
+      setSyncStatus("synced");
+    } catch (error) {
+      setFamilyError(error instanceof Error ? error.message : "家族スペースに参加できませんでした。");
+      setSyncStatus("error");
+    }
+  }
+
+  function leaveFamily() {
+    localStorage.removeItem(familyCodeKey);
+    setFamilyCode("");
+    setFamilyReady(false);
+    setFamilyError("");
+    setSyncStatus("local");
+  }
+
+  async function copyFamilyCode() {
+    try {
+      await navigator.clipboard.writeText(formatFamilyCode(familyCode));
+      setCelebration({ title: "家族コードをコピー！", message: "家族の端末で入力すると、同じ冒険を共有できます。" });
+    } catch {
+      setFamilyError("コピーできませんでした。コードを長押ししてコピーしてください。");
+    }
+  }
+
   const dateText = new Intl.DateTimeFormat("ja-JP", {
     month: "long",
     day: "numeric",
@@ -373,6 +532,9 @@ export default function Home() {
           <a href="#collection">コレクション</a>
         </nav>
         <div className="header-stats">
+          <button className={`family-chip ${familyCode ? "connected" : ""}`} onClick={() => setModal("family")}>
+            {syncStatus === "saving" || syncStatus === "loading" ? "☁️ 同期中…" : familyCode ? "☁️ 家族と共有中" : "☁️ 家族で共有"}
+          </button>
           <span className="streak-chip">🔥 {streak}日れんぞく</span>
           <button className="settings-button" onClick={() => setModal("names")} aria-label="名前と学年を編集">⚙️</button>
         </div>
@@ -528,7 +690,8 @@ export default function Home() {
       </section>
 
       <section className="parent-note">
-        <div><span>💡</span><p><strong>おうちの方へ</strong> 名前・宿題・目標・ミッションはこの端末だけに保存されます。宿題は締切から逆算して「今日の量」を自動計算します。</p></div>
+        <div><span>💡</span><p><strong>おうちの方へ</strong> 家族コードを設定すると、名前・宿題・目標・達成状況を家族の端末間で暗号化して共有できます。</p></div>
+        <button onClick={() => setModal("family")}>{familyCode ? "共有設定" : "家族で共有"}</button>
         <button onClick={() => setModal("names")}>プロフィール設定</button>
         <span>宿題の残り：<b>{homeworkLeft}</b></span>
       </section>
@@ -607,6 +770,45 @@ export default function Home() {
                 </div>
                 <button className="modal-primary">ゴールを決める！</button>
               </form>
+            )}
+
+            {modal === "family" && (
+              <div className="family-modal">
+                <span className="modal-symbol">🏠</span>
+                <h2>家族で冒険を共有</h2>
+                {familyCode ? (
+                  <>
+                    <p>この家族コードを、共有したい端末の「なつクエ」で入力してください。</p>
+                    <div className="family-code-box">
+                      <small>家族コード</small>
+                      <strong>{formatFamilyCode(familyCode)}</strong>
+                      <button onClick={copyFamilyCode}>コードをコピー</button>
+                    </div>
+                    <div className={`sync-message ${syncStatus}`}>
+                      <span>{syncStatus === "error" ? "!" : "✓"}</span>
+                      <p><strong>{syncStatus === "saving" ? "保存中です" : syncStatus === "error" ? "同期エラー" : "家族と同期しています"}</strong><small>{familyError || "変更は家族の端末へ自動で届きます。"}</small></p>
+                    </div>
+                    <p className="family-caution">🔑 家族コードは家の鍵と同じです。家族以外には教えないでください。</p>
+                    <button className="leave-family" onClick={leaveFamily}>この端末の共有を解除</button>
+                  </>
+                ) : (
+                  <>
+                    <p>最初の端末で家族スペースを作り、ほかの端末は発行されたコードで参加します。</p>
+                    <button className="create-family-button" onClick={makeFamily} disabled={syncStatus === "saving"}>
+                      <span>✨</span><strong>新しい家族スペースを作る</strong><small>今のミッションと進みぐあいを共有</small>
+                    </button>
+                    <div className="family-divider"><span>または</span></div>
+                    <form onSubmit={joinFamily}>
+                      <label className="family-code-input">家族からもらったコード
+                        <input name="familyCode" placeholder="ABCD-EFGH-…" autoCapitalize="characters" required />
+                      </label>
+                      <button className="modal-primary" disabled={syncStatus === "loading"}>家族の冒険に参加する</button>
+                    </form>
+                    {familyError && <p className="family-error">⚠️ {familyError}</p>}
+                    <p className="family-caution">🔒 データは暗号化して保存されます。コードを知らない人は内容を読めません。</p>
+                  </>
+                )}
+              </div>
             )}
           </section>
         </div>

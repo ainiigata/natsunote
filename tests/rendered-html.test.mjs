@@ -59,3 +59,21 @@ test("includes editable missions, profiles, homework, and reverse planning", asy
   assert.match(layout, /openGraph/);
   assert.doesNotMatch(layout, /Starter Project|codex-preview/);
 });
+
+test("includes encrypted Firebase family sharing", async () => {
+  const [page, family, rules, firebaseConfig] = await Promise.all([
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/firebase-family.ts", import.meta.url), "utf8"),
+    readFile(new URL("../firestore.rules", import.meta.url), "utf8"),
+    readFile(new URL("../firebase.json", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(page, /家族で冒険を共有/);
+  assert.match(page, /createFamily/);
+  assert.match(page, /subscribeFamily/);
+  assert.match(family, /AES-GCM/);
+  assert.match(family, /natsunote-family-2026/);
+  assert.match(rules, /allow list, delete: if false/);
+  assert.match(rules, /ciphertext/);
+  assert.match(firebaseConfig, /firebase-dist/);
+});
