@@ -52,6 +52,7 @@ test("includes editable missions, profiles, homework, and reverse planning", asy
   ]);
 
   assert.match(page, /function dailyAmount/);
+  assert.match(page, /function isPastDeadline/);
   assert.match(page, /function progressHistory/);
   assert.match(page, /function homeworkProgressHistory/);
   assert.match(page, /function saveNames/);
@@ -67,6 +68,7 @@ test("includes editable missions, profiles, homework, and reverse planning", asy
   assert.match(page, /ここまで進んだ！/);
   assert.match(page, /じぶんの実績/);
   assert.match(page, /宿題ごとの達成率を同じ重さ/);
+  assert.match(page, /今日の作戦を決めよう/);
   assert.match(page, /treasure-reward\.png/);
   assert.match(layout, /title: "なつクエ/);
   assert.match(layout, /openGraph/);
@@ -84,8 +86,10 @@ test("includes encrypted Firebase family sharing", async () => {
   assert.match(page, /家族で冒険を共有/);
   assert.match(page, /createFamily/);
   assert.match(page, /subscribeFamily/);
+  assert.match(page, /const normalizedAmounts = normalizeTodayAmounts/);
   assert.match(family, /AES-GCM/);
   assert.match(family, /natsunote-family-2026/);
+  assert.match(family, /元のデータは消えていません/);
   assert.match(rules, /allow list, delete: if false/);
   assert.match(rules, /ciphertext/);
   assert.match(firebaseConfig, /firebase-dist/);

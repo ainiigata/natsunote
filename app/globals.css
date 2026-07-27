@@ -233,6 +233,7 @@ button { color: inherit; }
 .breakdown-row > div strong,.breakdown-row > div small { display:block; }
 .breakdown-row > div strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
 .breakdown-row > div small { margin-top:3px; color:#8790a4; font-size:8px; }
+.breakdown-row > div small.overdue { color:#d24f45; font-weight:900; }
 .breakdown-row p { margin:0; color:#65708a; font-size:9px; text-align:right; }
 .breakdown-row p b { color:#3446a8; font-size:14px; }
 .breakdown-row p small { display:block; margin-top:2px; }

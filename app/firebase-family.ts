@@ -90,7 +90,11 @@ export async function loadFamily<T>(rawCode: string) {
   const snapshot = await getDoc(doc(firestore, "families", code));
   if (!snapshot.exists()) throw new Error("家族コードが見つかりません。");
   const data = snapshot.data();
-  return decryptState<T>(code, String(data.ciphertext), String(data.iv));
+  try {
+    return await decryptState<T>(code, String(data.ciphertext), String(data.iv));
+  } catch {
+    throw new Error("家族データを安全に読み込めませんでした。元のデータは消えていません。家族コードを確認してください。");
+  }
 }
 
 export async function saveFamily<T>(rawCode: string, state: T) {

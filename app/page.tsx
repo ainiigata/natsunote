@@ -115,6 +115,10 @@ function daysUntil(date: string) {
   return Math.max(1, Math.ceil((end.getTime() - today.getTime()) / 86400000) + 1);
 }
 
+function isPastDeadline(date: string) {
+  return Boolean(date) && date < isoToday();
+}
+
 function dailyAmount(total: number, done: number, deadline: string) {
   return Math.max(0, Math.ceil((total - done) / daysUntil(deadline)));
 }
@@ -722,13 +726,14 @@ export default function Home() {
     try {
       const { loadFamily } = await import("./firebase-family");
       const data = await loadFamily<SharedState>(code);
+      const normalizedAmounts = normalizeTodayAmounts(data.todayAmounts);
       lastRemoteState.current = JSON.stringify(data);
       setProfiles(data.profiles);
       setMissions(data.missions);
       setHomework(data.homework);
       setGoals(data.goals);
       setCompleted(data.completed);
-      setTodayAmounts(data.todayAmounts);
+      setTodayAmounts(normalizedAmounts);
       setVisitDates(data.visitDates);
       setClaimed(data.claimed);
       localStorage.setItem(familyCodeKey, code);
@@ -839,6 +844,7 @@ export default function Home() {
             const amount = todayAmounts[child]?.[todayEntryKey(item.id)] || 0;
             const suggested = dailyAmount(item.total, item.done, item.deadline);
             const done = Boolean(amount);
+            const overdue = item.done < item.total && isPastDeadline(item.deadline);
             return (
               <article className={`mission-card homework-card ${done ? "complete" : ""}`} key={item.id}>
                 <div className="mission-top">
@@ -847,7 +853,12 @@ export default function Home() {
                   <button className="edit-quest" onClick={() => openHomework(item)} aria-label={`${item.title}を編集`}>✎</button>
                 </div>
                 <h3>{item.title}</h3>
-                <p>{done ? `きょう ${amount}${item.unit} 進んだ！` : `きょうは ${suggested}${item.unit} でOK！`}</p>
+                <p>{done
+                  ? `きょう ${amount}${item.unit} 進んだ！`
+                  : overdue
+                    ? "しめきりを過ぎたよ。おうちの人と今日の作戦を決めよう。"
+                    : `きょうは ${suggested}${item.unit} でOK！`
+                }</p>
                 <div className="mini-route">
                   <span>残り <b>{Math.max(0, item.total - item.done)}</b>{item.unit}</span>
                   <span>〆 {dateLabel(item.deadline)}</span>
@@ -981,7 +992,10 @@ export default function Home() {
                   {childHomework.map((item) => (
                     <span key={`today-plan-${item.id}`}>
                       <b>{item.title}</b>
-                      {dailyAmount(item.total, item.done, item.deadline)}{item.unit}
+                      {item.done < item.total && isPastDeadline(item.deadline)
+                        ? "作戦を相談"
+                        : `${dailyAmount(item.total, item.done, item.deadline)}${item.unit}`
+                      }
                     </span>
                   ))}
                 </div>
@@ -996,7 +1010,9 @@ export default function Home() {
                       <span className={itemPercent >= 100 ? "done" : ""}>{itemPercent >= 100 ? "✓" : "📘"}</span>
                       <div>
                         <strong>{item.title}</strong>
-                        <small>〆 {dateLabel(item.deadline)}</small>
+                        <small className={item.done < item.total && isPastDeadline(item.deadline) ? "overdue" : ""}>
+                          {item.done < item.total && isPastDeadline(item.deadline) ? "⚠ しめきりを過ぎています" : `〆 ${dateLabel(item.deadline)}`}
+                        </small>
                       </div>
                       <p><b>{item.done}</b> / {item.total}{item.unit}<small>残り {Math.max(0, item.total - item.done)}{item.unit}</small></p>
                       <em>{itemPercent}%</em>
