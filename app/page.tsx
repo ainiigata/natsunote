@@ -49,6 +49,11 @@ type ProgressPoint = {
   amount: number;
   cumulative: number;
 };
+type HomeworkSummaryPoint = {
+  label: string;
+  percent: number;
+  count: number;
+};
 type SharedState = {
   profiles: Record<ChildId, Profile>;
   missions: Record<ChildId, Mission[]>;
@@ -165,7 +170,7 @@ function progressHistory(
 
   let cumulative = baseline;
   const recordedPoints = records.map((record) => {
-    cumulative = Math.min(item.total, cumulative + record.amount);
+    cumulative = Math.min(item.done, cumulative + record.amount);
     return {
       label: new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric" })
         .format(new Date(`${record.date}T00:00:00`)),
@@ -181,6 +186,70 @@ function progressHistory(
     ],
     recent: recordedPoints.slice(-4).reverse(),
   };
+}
+
+function homeworkProgressHistory(
+  items: Homework[],
+  amounts: Record<string, number>,
+): { points: HomeworkSummaryPoint[]; recent: HomeworkSummaryPoint[] } {
+  const itemIds = new Set(items.map((item) => item.id));
+  const records = Object.entries(amounts)
+    .filter(([key]) => key.includes("::") && itemIds.has(storedEntryId(key)))
+    .map(([key, amount]) => ({
+      date: key.slice(0, key.indexOf("::")),
+      itemId: storedEntryId(key),
+      amount,
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const trackedByItem = new Map<string, number>();
+  records.forEach((record) => {
+    trackedByItem.set(record.itemId, (trackedByItem.get(record.itemId) || 0) + record.amount);
+  });
+  const cumulativeByItem = new Map(
+    items.map((item) => [item.id, Math.max(0, item.done - (trackedByItem.get(item.id) || 0))]),
+  );
+  const calculatePercent = () => items.length
+    ? items.reduce((sum, item) => sum + Math.min(1, (cumulativeByItem.get(item.id) || 0) / Math.max(1, item.total)), 0) / items.length * 100
+    : 0;
+  const currentPercent = items.length
+    ? items.reduce((sum, item) => sum + Math.min(1, item.done / Math.max(1, item.total)), 0) / items.length * 100
+    : 0;
+
+  if (!records.length) {
+    return {
+      points: [
+        { label: "スタート", percent: 0, count: 0 },
+        { label: "これまで", percent: currentPercent, count: 0 },
+      ],
+      recent: [],
+    };
+  }
+
+  const points: HomeworkSummaryPoint[] = [
+    { label: calculatePercent() > 0 ? "記録前" : "スタート", percent: calculatePercent(), count: 0 },
+  ];
+  const recordsByDate = new Map<string, typeof records>();
+  records.forEach((record) => {
+    recordsByDate.set(record.date, [...(recordsByDate.get(record.date) || []), record]);
+  });
+  [...recordsByDate.entries()].forEach(([date, dayRecords]) => {
+    dayRecords.forEach((record) => {
+      const item = items.find((entry) => entry.id === record.itemId);
+      if (!item) return;
+      cumulativeByItem.set(
+        record.itemId,
+        Math.min(item.done, (cumulativeByItem.get(record.itemId) || 0) + record.amount),
+      );
+    });
+    points.push({
+      label: new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric" })
+        .format(new Date(`${date}T00:00:00`)),
+      percent: calculatePercent(),
+      count: new Set(dayRecords.map((record) => record.itemId)).size,
+    });
+  });
+
+  return { points, recent: points.slice(1).slice(-4).reverse() };
 }
 
 function dateLabel(date: string) {
@@ -273,21 +342,39 @@ export default function Home() {
   const doneIds = completed[child] || [];
   const todayAmountsForChild = todayAmounts[child] || {};
   const homeworkIds = new Set(childHomework.map((item) => item.id));
+  const plannedMissions: PlannedItem[] = childMissions
+    .filter((mission) => Boolean(mission.total && mission.deadline))
+    .map((mission) => ({
+      id: mission.id,
+      title: mission.title,
+      icon: mission.icon,
+      kind: "mission" as const,
+      total: mission.total || 1,
+      done: mission.done || 0,
+      unit: mission.unit || "回",
+      deadline: mission.deadline || isoToday(),
+    }));
   const plannedItems: PlannedItem[] = [
     ...childHomework.map((item) => ({ ...item, icon: "📘", kind: "homework" as const })),
-    ...childMissions
-      .filter((mission) => Boolean(mission.total && mission.deadline))
-      .map((mission) => ({
-        id: mission.id,
-        title: mission.title,
-        icon: mission.icon,
-        kind: "mission" as const,
-        total: mission.total || 1,
-        done: mission.done || 0,
-        unit: mission.unit || "回",
-        deadline: mission.deadline || isoToday(),
-      })),
+    ...plannedMissions,
   ];
+  const homeworkOverallPercent = childHomework.length
+    ? Math.round(childHomework.reduce(
+      (sum, item) => sum + Math.min(1, item.done / Math.max(1, item.total)),
+      0,
+    ) / childHomework.length * 100)
+    : 0;
+  const homeworkFinishedCount = childHomework.filter((item) => item.done >= item.total).length;
+  const homeworkHistory = homeworkProgressHistory(childHomework, todayAmountsForChild);
+  const homeworkChartPoints = homeworkHistory.points.map((point, index) => ({
+    ...point,
+    x: 6 + (index / Math.max(1, homeworkHistory.points.length - 1)) * 88,
+    y: 50 - Math.min(1, point.percent / 100) * 40,
+  }));
+  const homeworkLinePoints = homeworkChartPoints.map((point) => `${point.x},${point.y}`).join(" ");
+  const homeworkFirstPoint = homeworkChartPoints[0];
+  const homeworkCurrentPoint = homeworkChartPoints[homeworkChartPoints.length - 1];
+  const homeworkAreaPath = `M ${homeworkFirstPoint.x} 50 L ${homeworkLinePoints.replaceAll(" ", " L ")} L ${homeworkCurrentPoint.x} 50 Z`;
   const completedMissionXp = childMissions.reduce((sum, mission) => {
     if (mission.total && mission.deadline) {
       const clearCount = doneIds.filter((id) => id === mission.id || storedEntryId(id) === mission.id).length;
@@ -813,7 +900,7 @@ export default function Home() {
           <div>
             <span className="section-kicker light">REVERSE PLAN</span>
             <h2>締切から逆算した冒険ルート</h2>
-            <p>宿題もミッションも、残りを日数で割れば「きょうやる量」がわかるよ。</p>
+            <p>宿題はぜんぶまとめて見渡せるよ。締切つきミッションは今までどおり個別に表示します。</p>
           </div>
           <div className="formula-example" aria-label="100ページを10日で進める例">
             <small>たとえば</small>
@@ -822,7 +909,106 @@ export default function Home() {
         </div>
 
         <div className="plan-list">
-          {plannedItems.length ? plannedItems.map((item) => {
+          {childHomework.length > 0 && (
+            <article className="plan-row homework-summary-card">
+              <div className="plan-summary">
+                <span className="plan-icon">📚</span>
+                <div>
+                  <small>ALL HOMEWORK</small>
+                  <h3>宿題ぜんぶの進みぐあい</h3>
+                </div>
+                <button onClick={() => openHomework()}>＋ 宿題を追加</button>
+              </div>
+
+              <div className="homework-overview">
+                <div
+                  className="homework-ring"
+                  style={{ "--homework-score": `${homeworkOverallPercent * 3.6}deg` } as React.CSSProperties}
+                  aria-label={`宿題全体の${homeworkOverallPercent}パーセントが終わりました`}
+                >
+                  <span><b>{homeworkOverallPercent}</b><small>%</small></span>
+                </div>
+                <div className="homework-overview-copy">
+                  <small>{profile.name}の宿題ぜんぶ</small>
+                  <h4>{homeworkOverallPercent >= 100 ? "ぜんぶクリア！" : `ここまで ${homeworkOverallPercent}% できた！`}</h4>
+                  <p>ページやステップが混ざっても、宿題ごとの達成率を同じ重さでまとめています。</p>
+                </div>
+                <dl>
+                  <div><dt>終わった宿題</dt><dd>{homeworkFinishedCount}<small> / {childHomework.length}こ</small></dd></div>
+                  <div><dt>あとどれくらい？</dt><dd>{Math.max(0, 100 - homeworkOverallPercent)}<small>%</small></dd></div>
+                </dl>
+              </div>
+
+              <div className="journey-chart homework-journey" aria-label="宿題全体のこれまでの進みぐあい">
+                <div className="journey-legend"><span><i />宿題ぜんぶの実績</span><b>ゴール 100%</b></div>
+                <div className="journey-canvas">
+                  <svg viewBox="0 0 100 58" preserveAspectRatio="none" role="img">
+                    <title>宿題全体は、これまでに{homeworkOverallPercent}パーセント終わりました</title>
+                    <line className="goal-guide" x1="3" y1="10" x2="97" y2="10" vectorEffect="non-scaling-stroke" />
+                    <path className="journey-area" d={homeworkAreaPath} />
+                    <polyline className="journey-line" points={homeworkLinePoints} vectorEffect="non-scaling-stroke" />
+                    {homeworkChartPoints.map((point, index) => (
+                      <circle
+                        className={index === homeworkChartPoints.length - 1 ? "current-dot" : "history-dot"}
+                        cx={point.x}
+                        cy={point.y}
+                        r={index === homeworkChartPoints.length - 1 ? 2.2 : 1.25}
+                        vectorEffect="non-scaling-stroke"
+                        key={`homework-summary-point-${index}`}
+                      />
+                    ))}
+                  </svg>
+                  <span
+                    className="journey-star"
+                    style={{ left: `${homeworkCurrentPoint.x}%`, top: `${(homeworkCurrentPoint.y / 58) * 100}%` }}
+                  >⭐</span>
+                </div>
+                <div className="journey-axis"><span>{homeworkHistory.points[0].label}</span><strong>いま</strong></div>
+                <div className="recent-records">
+                  {homeworkHistory.recent.length ? homeworkHistory.recent.map((point, index) => (
+                    <span key={`homework-summary-recent-${index}`}>
+                      <small>{point.label}</small><b>宿題を{point.count}こ進めた</b>
+                    </span>
+                  )) : (
+                    <p>次の「できた！」から、宿題ぜんぶの頑張りがここに積み上がるよ。</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="today-homework-plan">
+                <h4>☀️ きょうの目安</h4>
+                <div>
+                  {childHomework.map((item) => (
+                    <span key={`today-plan-${item.id}`}>
+                      <b>{item.title}</b>
+                      {dailyAmount(item.total, item.done, item.deadline)}{item.unit}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="homework-breakdown">
+                <div className="breakdown-heading"><h4>宿題の内訳</h4><small>グラフは増やさず、数字で確認できます</small></div>
+                {childHomework.map((item) => {
+                  const itemPercent = Math.min(100, Math.round(item.done / Math.max(1, item.total) * 100));
+                  return (
+                    <div className="breakdown-row" key={`breakdown-${item.id}`}>
+                      <span className={itemPercent >= 100 ? "done" : ""}>{itemPercent >= 100 ? "✓" : "📘"}</span>
+                      <div>
+                        <strong>{item.title}</strong>
+                        <small>〆 {dateLabel(item.deadline)}</small>
+                      </div>
+                      <p><b>{item.done}</b> / {item.total}{item.unit}<small>残り {Math.max(0, item.total - item.done)}{item.unit}</small></p>
+                      <em>{itemPercent}%</em>
+                      <button onClick={() => openHomework(item)} aria-label={`${item.title}を編集`}>✎</button>
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          )}
+
+          {plannedMissions.map((item) => {
             const remaining = Math.max(0, item.total - item.done);
             const days = daysUntil(item.deadline);
             const daily = dailyAmount(item.total, item.done, item.deadline);
@@ -837,22 +1023,17 @@ export default function Home() {
             const firstPoint = chartPoints[0];
             const currentPoint = chartPoints[chartPoints.length - 1];
             const areaPath = `M ${firstPoint.x} 50 L ${linePoints.replaceAll(" ", " L ")} L ${currentPoint.x} 50 Z`;
-            const source = item.kind === "homework"
-              ? childHomework.find((entry) => entry.id === item.id)
-              : childMissions.find((entry) => entry.id === item.id);
+            const source = childMissions.find((entry) => entry.id === item.id);
 
             return (
-              <article className="plan-row" key={`${item.kind}-${item.id}`}>
+              <article className="plan-row" key={`mission-${item.id}`}>
                 <div className="plan-summary">
                   <span className="plan-icon">{item.icon}</span>
                   <div>
-                    <small>{item.kind === "homework" ? "宿題クエスト" : "ミッション"}</small>
+                    <small>ミッション</small>
                     <h3>{item.title}</h3>
                   </div>
-                  <button onClick={() => {
-                    if (item.kind === "homework") openHomework(source as Homework);
-                    else openMission(source as Mission);
-                  }}>✎ 編集</button>
+                  <button onClick={() => openMission(source as Mission)}>✎ 編集</button>
                 </div>
 
                 <div className="plan-equation">
@@ -904,7 +1085,9 @@ export default function Home() {
                 </div>
               </article>
             );
-          }) : (
+          })}
+
+          {!childHomework.length && !plannedMissions.length && (
             <div className="plan-empty">
               <span>🗺️</span>
               <h3>逆算するクエストを入れてみよう！</h3>

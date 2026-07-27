@@ -34,8 +34,11 @@ test("server-renders the Natsu Quest adventure planner", async () => {
   assert.match(html, /きょうのミッション/);
   assert.match(html, /締切から逆算した冒険ルート/);
   assert.match(html, /1日10ページ/);
-  assert.match(html, /ここまで進んだ！/);
-  assert.match(html, /じぶんの実績/);
+  assert.match(html, /ここまで.*できた！/);
+  assert.match(html, /宿題ぜんぶの実績/);
+  assert.match(html, /宿題ぜんぶの進みぐあい/);
+  assert.match(html, /宿題の内訳/);
+  assert.match(html, /ここまで 27% できた！/);
   assert.match(html, /ミッションをつくる/);
   assert.match(html, /宿題を入れる/);
   assert.match(html, /宝箱/);
@@ -50,6 +53,7 @@ test("includes editable missions, profiles, homework, and reverse planning", asy
 
   assert.match(page, /function dailyAmount/);
   assert.match(page, /function progressHistory/);
+  assert.match(page, /function homeworkProgressHistory/);
   assert.match(page, /function saveNames/);
   assert.match(page, /function saveMission/);
   assert.match(page, /function removeMission/);
@@ -62,6 +66,7 @@ test("includes editable missions, profiles, homework, and reverse planning", asy
   assert.match(page, /締切から逆算した冒険ルート/);
   assert.match(page, /ここまで進んだ！/);
   assert.match(page, /じぶんの実績/);
+  assert.match(page, /宿題ごとの達成率を同じ重さ/);
   assert.match(page, /treasure-reward\.png/);
   assert.match(layout, /title: "なつクエ/);
   assert.match(layout, /openGraph/);
